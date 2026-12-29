@@ -83,6 +83,14 @@ function cuk_mv_build_maps()
     cuk_mv_add("zm_temple",     "Shangri-La");
     cuk_mv_add("zm_moon",       "Moon");
     cuk_mv_add("zm_tomb",       "Origins");
+    cuk_mv_add("zm_daybreak",   "Daybreak");
+    cuk_mv_add("zm_over_under", "The Last Vessel");
+    cuk_mv_add("zm_stairway_remastered", "Stairway to Hell");
+    cuk_mv_add("zm_octogonalv3", "Octagonal Ascension");
+    cuk_mv_add("zm_encryptid", "Encryptid");
+    cuk_mv_add("zm_hextower", "Hex Tower");
+    cuk_mv_add("zm_log_tuvong", "Tuvong");
+    cuk_mv_add("zm_1",          "Astoria");
 
     // options = this server's rotation, in order, minus the map being played now
     level.cuk_mv.options = [];
@@ -355,7 +363,7 @@ function cuk_mv_pass(idx)
     setdvar("sv_maprotationcurrent", rest);
     cuk_mv_log("rotation now: " + rest);
     setdvar("g_gametype", "zclassic");
-    executecommand("map " + m.code);
+    cuk_mv_load(m.code);
 }
 
 // ---------------------------------------------------------------- game over -> next map
@@ -369,6 +377,19 @@ function cuk_mv_pass(idx)
 function cuk_mv_endgame()
 {
     level waittill("end_game");
+    // Custom-map server and nobody left: a player who lacks the map is dropped while the client
+    // downloads it, the server empties and the game ends. The engine rotates ~15 s later when empty
+    // (before the 18 s below) and the new map aborts their download. Reload the same map right now
+    // and keep the queue as it is (15 Nov).
+    if (getdvarstring("shep_workshop_ids") != "" && getplayers().size == 0)
+    {
+        level.cuk_mv.changing = true;
+        code = getdvarstring("mapname");
+        cuk_mv_log("game over with no players -> same map " + code);
+        setdvar("g_gametype", "zclassic");
+        cuk_mv_load(code);
+        return;
+    }
     wait level.cuk_mv.endgame_secs;
     if (level.cuk_mv.changing)
         return;
@@ -383,6 +404,25 @@ function cuk_mv_endgame()
     setdvar("sv_maprotationcurrent", rest);
     cuk_mv_log("game over -> " + code + " (rotation now: " + rest + ")");
     setdvar("g_gametype", "zclassic");
+    cuk_mv_load(code);
+}
+
+// Loads a map. Custom (Workshop) maps need workshop_id set to that map's Workshop id, or players
+// can't find or download it. A server with several custom maps lists them in its cfg:
+//     set shep_workshop_ids "zm_daybreak 2272246143 zm_over_under 3721898725"
+// Servers without that dvar (stock maps) just load the map, as before.
+function cuk_mv_load(code)
+{
+    ids = strtok(getdvarstring("shep_workshop_ids"), " ");
+    for (i = 0; i + 1 < ids.size; i += 2)
+    {
+        if (ids[i] == code)
+        {
+            executecommand("set workshop_id " + ids[i + 1]);
+            cuk_mv_log("workshop_id " + ids[i + 1] + " for " + code);
+            break;
+        }
+    }
     executecommand("map " + code);
 }
 
@@ -549,5 +589,5 @@ function cuk_rv_pass()
     cuk_mv_log("restart vote passed -> " + current);
     wait 5;
     setdvar("g_gametype", "zclassic");
-    executecommand("map " + current);
+    cuk_mv_load(current);
 }
