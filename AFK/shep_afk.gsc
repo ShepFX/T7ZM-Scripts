@@ -143,7 +143,7 @@ function cuk_afk_toggle()
     {
         self.afk_activating = false;
         self notify("afk_cancel");
-        self iprintln("AFK activation ^1cancelled^7.");
+        self iprintlnbold("AFK activation ^1cancelled^7.");
         return;
     }
     if (self.is_afk)
@@ -153,12 +153,12 @@ function cuk_afk_toggle()
     }
     if (self.sessionstate == "spectator")
     {
-        self iprintln("Cannot use AFK while ^1spectating^7.");
+        self iprintlnbold("Cannot use AFK while ^1spectating^7.");
         return;
     }
     if (!isdefined(level.round_number) || level.round_number < level.afk_system.min_round)
     {
-        self iprintln("AFK available from round ^3" + level.afk_system.min_round + "^7.");
+        self iprintlnbold("AFK available from round ^3" + level.afk_system.min_round + "^7.");
         return;
     }
     if (self.pers["afk_last_used"] > 0)
@@ -166,18 +166,18 @@ function cuk_afk_toggle()
         elapsed = gettime() - self.pers["afk_last_used"];
         if (elapsed < level.afk_system.cooldown_ms)
         {
-            self iprintln("AFK on cooldown. ^3" + int((level.afk_system.cooldown_ms - elapsed) / 60000) + "^7 min remaining.");
+            self iprintlnbold("AFK on cooldown. ^3" + int((level.afk_system.cooldown_ms - elapsed) / 60000) + "^7 min remaining.");
             return;
         }
     }
     if (!isalive(self))
     {
-        self iprintln("Cannot use AFK while ^1dead^7.");
+        self iprintlnbold("Cannot use AFK while ^1dead^7.");
         return;
     }
     if (self cuk_afk_downed())
     {
-        self iprintln("Cannot use AFK while ^1downed^7.");
+        self iprintlnbold("Cannot use AFK while ^1downed^7.");
         return;
     }
     self thread cuk_afk_countdown();
@@ -192,24 +192,25 @@ function cuk_afk_countdown()
     self.afk_activating = true;
     start_health = self.health;
     delay = level.afk_system.activation_delay_s;
-    self iprintln("AFK activating in ^3" + delay + "^7s. Type ^3.afk^7 to cancel.");
+    self iprintlnbold("AFK activating in ^3" + delay + "^7s. Type ^3.afk^7 to cancel.");
+    self thread cuk_afk_pending_hud(delay);
 
     for (i = delay; i > 0; i--)
     {
         if (!isalive(self) || self cuk_afk_downed())
         {
             self.afk_activating = false;
-            self iprintln("AFK activation ^1cancelled^7.");
+            self iprintlnbold("AFK activation ^1cancelled^7.");
             return;
         }
         if (self.health < start_health)
         {
             self.afk_activating = false;
-            self iprintln("AFK activation ^1cancelled^7 - you took damage!");
+            self iprintlnbold("AFK activation ^1cancelled^7 - you took damage!");
             return;
         }
         if (i == 30 || i == 10 || i <= 5)
-            self iprintln("AFK in ^3" + i + "^7...");
+            self iprintlnbold("AFK in ^3" + i + "^7...");
         // a teleport cancels it, or un-AFK would return them somewhere the map has since moved them out of
         for (t = 0; t < 4; t++)
         {
@@ -218,7 +219,7 @@ function cuk_afk_countdown()
             if (distancesquared(self.origin, last) > 250 * 250)
             {
                 self.afk_activating = false;
-                self iprintln("AFK activation ^1cancelled^7 - you were teleported.");
+                self iprintlnbold("AFK activation ^1cancelled^7 - you were teleported.");
                 return;
             }
         }
@@ -226,10 +227,45 @@ function cuk_afk_countdown()
     if (!isalive(self) || self cuk_afk_downed())
     {
         self.afk_activating = false;
-        self iprintln("AFK activation ^1cancelled^7.");
+        self iprintlnbold("AFK activation ^1cancelled^7.");
         return;
     }
     self thread cuk_afk_activate();
+}
+
+// 14 Nov 2026 (owner: "afk needs feedback"): while the 1-minute activation runs, a grey AFK label and a countdown
+// sit mid-screen (the label turns yellow once AFK starts). Fixed string "AFK" + a client-side settimer only.
+function cuk_afk_pending_hud(delay)
+{
+    label = newclienthudelem(self);
+    label.alignx = "center";
+    label.aligny = "middle";
+    label.horzalign = "center";
+    label.vertalign = "middle";
+    label.y = -60;
+    label.fontscale = 2;
+    label.color = (0.75, 0.75, 0.75);
+    label.sort = 100;
+    label.hidewheninmenu = 0;
+    label settext("AFK");
+
+    timer = newclienthudelem(self);
+    timer.alignx = "center";
+    timer.aligny = "middle";
+    timer.horzalign = "center";
+    timer.vertalign = "middle";
+    timer.y = -35;
+    timer.fontscale = 1.6;
+    timer.color = (0.75, 0.75, 0.75);
+    timer.sort = 100;
+    timer.hidewheninmenu = 0;
+    timer settimer(delay);
+
+    // every way the countdown ends (cancel, damage, down, teleport, activation) clears afk_activating
+    while (isdefined(self) && isdefined(self.afk_activating) && self.afk_activating)
+        wait 0.1;
+    label destroy();
+    timer destroy();
 }
 
 // ---------------------------------------------------------------- activate / deactivate
@@ -303,7 +339,7 @@ function cuk_afk_deactivate()
     self.ignoreme = false;
 
     if (isdefined(self.afk_saved_origin) && self.afk_map_moved)
-        self iprintln("The map moved you while AFK - you stay at spawn.");
+        self iprintlnbold("The map moved you while AFK - you stay at spawn.");
     else if (isdefined(self.afk_saved_origin))
     {
         self setorigin(self.afk_saved_origin);
@@ -402,18 +438,18 @@ function cuk_afk_grace()
 {
     self endon("disconnect");
     level endon("end_game");
-    self iprintln("^3Invulnerable for 30s - get your bearings!");
+    self iprintlnbold("^3Invulnerable for 30s - get your bearings!");
     for (i = 30; i > 0; i--)
     {
         if (i == 10)
-            self iprintln("^1Invulnerability ends in 10s!");
+            self iprintlnbold("^1Invulnerability ends in 10s!");
         else if (i == 5)
-            self iprintln("^1Invulnerability ends in 5s!");
+            self iprintlnbold("^1Invulnerability ends in 5s!");
         wait 1;
     }
     if (!self.is_afk)
         self disableinvulnerability();
-    self iprintln("^1Invulnerability ended.");
+    self iprintlnbold("^1Invulnerability ended.");
 }
 
 // ---------------------------------------------------------------- round freeze
