@@ -12,6 +12,7 @@
 //                     runId|map|round|port|id|name|down|<x>,<y>,<z>       one line per down (31 Oct 2026)
 //                     runId|map|round|port|0|-|grid|<cx>,<cy>,<cz>,<n>;...  time per 64x64x128 cell (offset 65536), every 5 min
 //                     runId|map|round|port|0|-|mark|<type>:<name>:<x>,<y>,<z>  perks, box spots, wall buys (1 Nov 2026)
+//                     runId|map|round|port|id|name|gum|<gum name>         one line per GobbleGum chewed (28 Dec 2026)
 //                     box = paid box spins, perks = machine purchases, pap = Pack-a-Punch uses,
 //                     powerupTypes = "nuke=2/full_ammo=1" (empty when none)
 // Live radar (1 Nov 2026), stock maps only: every second, one line per player into the game log
@@ -232,6 +233,7 @@ function cuk_round_watch()
 {
     level endon("end_game");
     last = -1;
+    last_at = 0;
     tick = 0;
     for (;;)
     {
@@ -244,7 +246,12 @@ function cuk_round_watch()
         // is on, or round 1 would be "seen" while empty and the speedrun clock would never start.
         if (!isdefined(level.round_number) || level.round_number == last || getplayers().size == 0)
             continue;
+        // [Shep 10 Nov 2026] a round skip (Shadows of Evil's Shadowman egg gave round 10 in 27 s): a jump of
+        // more than one round, or a new round under 5 s after the last, ends records and speedruns for this game
+        if (last >= 1 && !isdefined(level.cuk_round_skipped) && (level.round_number > last + 1 || gettime() - last_at < 5000))
+            cuk_round_skip(last, level.round_number);
         last = level.round_number;
+        last_at = gettime();
 
         if (last == 1 && !isdefined(level.cuk_sr_starting) && getplayers().size > 0)
         {
@@ -272,6 +279,13 @@ function cuk_round_watch()
         if (last >= 2)
             cuk_hr_check(last);
     }
+}
+
+function cuk_round_skip(from, to)
+{
+    level.cuk_round_skipped = true;
+    level.cuk_sr_invalid = true;
+    cuk_say_all("^3Round skip (round " + from + " to " + to + ") - no records or speedruns this game");
 }
 
 // ---------------------------------------------------------------- high rounds
@@ -345,6 +359,8 @@ function cuk_hr_names(blocks)
 
 function cuk_hr_check(rnd)
 {
+    if (isdefined(level.cuk_round_skipped))
+        return;
     players = getplayers();
     n = players.size;
     if (n < 1 || n > 4)
@@ -433,10 +449,14 @@ function cuk_show_records_now()
     }
 }
 
+// 15 Nov (owner): only for players the records card skips (carried over a map change: their HUD text
+// would show the last map's words). Fresh joiners get the card instead (shep_card.gsc sets cuk_card_shown).
 function cuk_show_records()
 {
     self endon("disconnect");
     wait 10;
+    if (isdefined(self.cuk_card_shown))
+        return;
     self iprintln("--- High Rounds for this Map ---");
     for (n = 1; n <= 4; n++)
     {
@@ -859,6 +879,7 @@ function cuk_gs_track()
     self thread cuk_gs_watch_leave(s);
     self thread cuk_gs_watch_perks(s);
     self thread cuk_gs_watch_downs();
+    self thread cuk_gs_watch_gums();
 
     // keep a copy of the numbers: the entity is gone by the time "disconnect" arrives
     self endon("disconnect");
@@ -1078,6 +1099,45 @@ function cuk_gs_watch_downs()
     }
 }
 
+// GobbleGums (28 Dec 2026): one "gum" line each time a player chews one, with the gum's name. The game keeps
+// the gum in self.bgb ("none" without one); some are used up at once, so it is checked every server frame.
+// bgbs_chewed is the game's own count: a chew whose name was missed is still counted, as "unknown".
+function cuk_gs_watch_gums()
+{
+    self endon("disconnect");
+    last = "none";
+    chewed = cuk_gs_stat(self, "bgbs_chewed", undefined);
+    named = 0;
+    owed_at = 0;
+    for (;;)
+    {
+        wait 0.05;
+        gum = "none";
+        if (isdefined(self.bgb))
+            gum = "" + self.bgb;
+        if (gum != last && gum != "none" && gum != "")
+        {
+            cuk_gs_event(self, "gum", cuk_gs_token(gum));
+            named++;
+        }
+        last = gum;
+        now = cuk_gs_stat(self, "bgbs_chewed", undefined);
+        if (now - chewed > named)
+        {
+            if (owed_at == 0)
+                owed_at = gettime();
+            else if (gettime() - owed_at > 8000)
+            {
+                cuk_gs_event(self, "gum", "unknown");
+                named++;
+                owed_at = 0;
+            }
+        }
+        else
+            owed_at = 0;
+    }
+}
+
 // live radar lines, stock maps only (custom maps get no radar)
 function cuk_radar()
 {
@@ -1089,9 +1149,11 @@ function cuk_radar()
             found = true;
     if (!found)
         return;
+    // [Shep 8 Nov] twice a second for a smoother, closer radar, but a player who hasn't moved, turned or
+    // changed state is only re-sent every 5 seconds, so the logs don't grow
     for (;;)
     {
-        wait 1;
+        wait 0.5;
         if (cuk_gs_over())
             return;
         players = getplayers();
@@ -1118,8 +1180,13 @@ function cuk_radar()
             health = 0;
             if (isdefined(p.health))
                 health = int(p.health);
-            logprint("LiveRadar;" + xuid + ";" + p.origin + ";" + p getplayerangles() + ";" + state
-                + ";0;0;0;none;" + health + ";" + alive_n + ";0\n");
+            line = xuid + ";" + p.origin + ";" + p getplayerangles() + ";" + state
+                + ";0;0;0;none;" + health + ";" + alive_n + ";0";
+            if (isdefined(p.cuk_radar_line) && p.cuk_radar_line == line && gettime() - p.cuk_radar_at < 5000)
+                continue;
+            p.cuk_radar_line = line;
+            p.cuk_radar_at = gettime();
+            logprint("LiveRadar;" + line + "\n");
         }
     }
 }
